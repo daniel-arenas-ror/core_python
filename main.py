@@ -1,9 +1,8 @@
-from fastapi import FastAPI, HTTPException, BackgroundTasks, status
+from fastapi import FastAPI, BackgroundTasks, status
 from pydantic import BaseModel
 import time
 import httpx
 import logging
-import random
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("CoreBank")
@@ -21,7 +20,7 @@ MAX_AMOUNT_CENTS = 100000000 # $1.000.000 COP en centavos
 def notify_rails_webhook(transaction_id: int, status_result: str):
     """
     Tarea en segundo plano que simula el procesamiento bancario 
-    y reporta el resultado de vuelta a Rails de forma asíncrona.
+    y reporta el resultado (éxito o falla por negocio) de vuelta a Rails.
     """
     logger.info(f"--- [BANCO] Procesando transacción {transaction_id} internamente... ---")
     sleep = random.randint(3, 5)
@@ -48,19 +47,18 @@ def notify_rails_webhook(transaction_id: int, status_result: str):
 
 @app.post("/process_transfer", status_code=status.HTTP_200_OK)
 async def process_transfer(request: TransferRequest, background_tasks: BackgroundTasks):
-    # REGLA DE NEGOCIO: Si el monto supera $1.000.000 COP, rechaza la transferencia
-    if request.amount_cents > MAX_AMOUNT_CENTS:
-        logger.warning(f"--- [BANCO RECHAZO] Tx {request.transaction_id} supera el límite de un millón. ---")
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Monto supera el límite máximo permitido de $1.000.000 COP."
-        )
-
     final_status = "success"
 
+    # REGLA DE NEGOCIO: Si el monto supera $1.000.000 COP, la marcamos para enviar como 'error'
+    if request.amount_cents > MAX_AMOUNT_CENTS:
+        logger.warning(f"--- [BANCO] Tx {request.transaction_id} supera el límite. Se enviará como fallida a Rails. ---")
+        final_status = "error"
+
+    # Ambos casos devuelven 200 OK a Rails inmediatamente para liberar sus hilos,
+    # pero el background_task llevará el resultado correcto ('success' o 'error')
     background_tasks.add_task(notify_rails_webhook, request.transaction_id, final_status)
 
     return {
         "status": "accepted",
-        "message": "Transacción recibida y en proceso de validación bancaria."
+        "message": "Transacción recibida. El resultado final será notificado asíncronamente."
     }

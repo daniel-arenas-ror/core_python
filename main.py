@@ -3,6 +3,7 @@ from pydantic import BaseModel
 import time
 import httpx
 import logging
+import random
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("CoreBank")
